@@ -1,0 +1,40 @@
+# Local agent instructions and development records
+AGENTS.md
+docs/
+
+# Build output and diagnostics
+build/
+dist/
+*.log
+*.tlog
+TrueAim_baseline.csv
+TrueAim_settings.ini
+
+# Local snapshots and captures
+releases/
+RELEASES/
+screenshots/
+SCREENSHOTS/
+
+# Machine and IDE state
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.opensdf
+*.sdf
+*.opendb
+*.VC.db
+*.VC.VC.opendb
+
+# F4SE is fetched from upstream by build.ps1
+vendor/f4se-v0.6.23/
+
+# Credentials and local secrets
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
