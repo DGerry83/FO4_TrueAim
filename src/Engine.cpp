@@ -5,6 +5,7 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -41,6 +42,7 @@ namespace TrueAim::Engine
                 { 0x84, 0xC0, 0x75, 0x25, 0x00 }, { 0x48, 0x8B, 0xDE, 0x00, 0x00 }, 4, 3 }
         };
         const EngineAddressProfile* g_addresses{};
+        std::atomic<std::uint64_t> g_transformReadExceptions{};
 
         Vec3Snapshot ReadVec3(std::uintptr_t address)
         {
@@ -60,16 +62,19 @@ namespace TrueAim::Engine
 
         void ReleaseEquipped(void* instance, void* data) noexcept
         {
-            if (data && InterlockedDecrement(reinterpret_cast<long*>(static_cast<char*>(data) + 8)) == 0) {
-                const auto vtable = *reinterpret_cast<const std::uintptr_t*>(data);
-                const auto release = reinterpret_cast<void(*)(void*)>(
-                    *reinterpret_cast<const std::uintptr_t*>(vtable + 8));
-                release(data);
-            }
-            if (instance && InterlockedDecrement(reinterpret_cast<long*>(static_cast<char*>(instance) + 8)) == 0) {
-                const auto vtable = *reinterpret_cast<const std::uintptr_t*>(instance);
-                const auto release = reinterpret_cast<void(*)(void*, int)>(vtable);
-                release(instance, 1);
+            __try {
+                if (data && InterlockedDecrement(reinterpret_cast<long*>(static_cast<char*>(data) + 8)) == 0) {
+                    const auto vtable = *reinterpret_cast<const std::uintptr_t*>(data);
+                    const auto release = reinterpret_cast<void(*)(void*)>(
+                        *reinterpret_cast<const std::uintptr_t*>(vtable + 8));
+                    release(data);
+                }
+                if (instance && InterlockedDecrement(reinterpret_cast<long*>(static_cast<char*>(instance) + 8)) == 0) {
+                    const auto vtable = *reinterpret_cast<const std::uintptr_t*>(instance);
+                    const auto release = reinterpret_cast<void(*)(void*, int)>(vtable);
+                    release(instance, 1);
+                }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
             }
         }
 
@@ -100,17 +105,7 @@ namespace TrueAim::Engine
             }
 
             __try {
-                const auto looksWide = entry->data[0] != '\0' && entry->data[1] == '\0';
-                if (looksWide) {
-                    const auto converted = WideCharToMultiByte(CP_UTF8, 0,
-                        reinterpret_cast<const wchar_t*>(entry->data), -1,
-                        out.nodeName, static_cast<int>(sizeof(out.nodeName)), nullptr, nullptr);
-                    if (converted == 0) {
-                        out.nodeName[0] = '\0';
-                    }
-                } else {
-                    strncpy_s(out.nodeName, sizeof(out.nodeName), entry->data, _TRUNCATE);
-                }
+                strncpy_s(out.nodeName, sizeof(out.nodeName), entry->data, _TRUNCATE);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 out.nodeName[0] = '\0';
             }
@@ -216,22 +211,18 @@ namespace TrueAim::Engine
             const auto getEquippedWeapon = reinterpret_cast<GetEquippedWeaponFn>(
                 Engine::ModuleBase() + Addresses().getEquippedWeapon);
             if (!getEquippedWeapon(reinterpret_cast<const void*>(process), equipIndex, &item) || !item.weapon) {
-                ReleaseEquipped(item.instance, item.data);
                 return -1;
             }
-            const auto type = *reinterpret_cast<const std::uint8_t*>(
+            return *reinterpret_cast<const std::uint8_t*>(
                 reinterpret_cast<std::uintptr_t>(item.weapon) + kWeaponTypeOffset);
+        } __finally {
             ReleaseEquipped(item.instance, item.data);
-            return type;
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            ReleaseEquipped(item.instance, item.data);
-            return -1;
         }
     }
 
     bool IsGrenadeThrowActive(const void* actor) noexcept
     {
-        if (EquippedWeaponType(actor, 2) != 0xA) {
+        if (GunState(actor) != 7 || EquippedWeaponType(actor, 2) != 0xA) {
             return false;
         }
         __try {
@@ -303,6 +294,7 @@ namespace TrueAim::Engine
                 result.position = ReadVec3(transform + kTransformPositionOffset);
                 result.scale = *reinterpret_cast<const float*>(transform + kTransformScaleOffset);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
+                ++g_transformReadExceptions;
                 return false;
             }
 
@@ -350,6 +342,11 @@ namespace TrueAim::Engine
         } catch (...) {
             return false;
         }
+    }
+
+    std::uint64_t TransformReadExceptionCount() noexcept
+    {
+        return g_transformReadExceptions.load(std::memory_order_relaxed);
     }
 
     bool IsFinite(Vec3Snapshot value) noexcept

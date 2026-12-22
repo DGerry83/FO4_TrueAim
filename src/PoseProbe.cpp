@@ -34,7 +34,7 @@ namespace TrueAim::PoseProbe
         constexpr std::uint32_t kMaxDepth = 64;
         constexpr std::uint32_t kMaxTreeDepth = 32;
         constexpr std::uint32_t kMaxChildren = 64;
-        constexpr std::size_t kMaxVisitedNodes = 512;
+        constexpr std::size_t kMaxVisitedNodes = 1024;
         constexpr std::size_t kMaxFeet = 8;
         constexpr std::uint32_t kCameraLogInterval = 6;
         constexpr std::uint32_t kMotionLogInterval = 30;
@@ -83,6 +83,7 @@ namespace TrueAim::PoseProbe
         bool targetErrorLogged{};
         bool updateExceptionLogged{};
         std::size_t nonNodeLeafCount{};
+        std::size_t pointerReadExceptions{};
         bool correctionActive{};
         bool correctionInitialized{};
         const void* rootNode{};
@@ -131,6 +132,7 @@ namespace TrueAim::PoseProbe
             __try {
                 return *reinterpret_cast<const void* const*>(address);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
+                ++pointerReadExceptions;
                 return nullptr;
             }
         }
@@ -140,6 +142,7 @@ namespace TrueAim::PoseProbe
             __try {
                 return *reinterpret_cast<const std::uint16_t*>(address);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
+                ++pointerReadExceptions;
                 return 0;
             }
         }
@@ -163,17 +166,14 @@ namespace TrueAim::PoseProbe
 
         struct UpdateData
         {
-            void* unk00;
+            float time;
             void* camera;
             std::uint32_t flags;
-            std::uint32_t unk14;
-            std::uint64_t unk18;
-            std::uint64_t unk20;
-            std::uint64_t unk28;
-            std::uint64_t unk30;
-            std::uint64_t unk38;
+            std::uint32_t renderObjects;
+            std::uint32_t fadeNodeDepth;
+            std::uint32_t pad1C;
         };
-        static_assert(sizeof(UpdateData) == 0x40);
+        static_assert(sizeof(UpdateData) == 0x20);
 
         using UpdateTransformsFn = void (*)(const void* node, UpdateData* data);
 
@@ -620,6 +620,8 @@ namespace TrueAim::PoseProbe
                 std::ostringstream out;
                 out << "M3B capture summary visited=" << visitedCount << " feet=" << footCount
                     << " non_node_leaves=" << nonNodeLeafCount
+                    << " pointer_read_exceptions=" << pointerReadExceptions
+                    << " transform_read_exceptions=" << Engine::TransformReadExceptionCount()
                     << " root=" << rootNode << " leftHand=" << leftHand
                     << " rightHand=" << rightHand << " weapon=" << weaponNode;
                 Log::Write(out.str());
@@ -1010,6 +1012,7 @@ namespace TrueAim::PoseProbe
             targetErrorLogged = false;
             updateExceptionLogged = false;
             nonNodeLeafCount = 0;
+            pointerReadExceptions = 0;
             rootNode = nullptr;
             leftHand = nullptr;
             rightHand = nullptr;
@@ -1389,31 +1392,37 @@ namespace TrueAim::PoseProbe
             if (!Plugin::Tasks()) {
                 return false;
             }
-            const std::lock_guard lock(correctionMutex);
+            try {
+                const std::lock_guard lock(correctionMutex);
 
-            InvalidateSceneState();
-            sampleIndex = 0;
-            nextSampleTick = GetTickCount64() + kStartupDelayMs;
-            internalUpdateDepth = 0;
-            engineControllerCalls = 0;
-            engineTransformCalls = 0;
-            engineWorldCalls = 0;
-            engineReapplyChanges = 0;
-            lastEngineUpdateTick = 0;
-            lastEngineLocalMatches = false;
-            stopped = false;
-            started = true;
-            Schedule();
-            if (stopped) {
+                InvalidateSceneState();
+                sampleIndex = 0;
+                nextSampleTick = GetTickCount64() + kStartupDelayMs;
+                internalUpdateDepth = 0;
+                engineControllerCalls = 0;
+                engineTransformCalls = 0;
+                engineWorldCalls = 0;
+                engineReapplyChanges = 0;
+                lastEngineUpdateTick = 0;
+                lastEngineLocalMatches = false;
+                stopped = false;
+                started = true;
+                Schedule();
+                if (stopped) {
+                    started = false;
+                    return false;
+                }
+                if (Settings::DebugLogging()) {
+                    std::ostringstream out;
+                    out << "M3B game-load state reset; probe started generation=" << generation;
+                    Log::Write(out.str());
+                }
+                return true;
+            } catch (...) {
+                stopped = true;
                 started = false;
                 return false;
             }
-            if (Settings::DebugLogging()) {
-                std::ostringstream out;
-                out << "M3B game-load state reset; probe started generation=" << generation;
-                Log::Write(out.str());
-            }
-            return true;
         }
 
         class StartTask final : public ITaskDelegate
@@ -1455,7 +1464,14 @@ namespace TrueAim::PoseProbe
         if (!task) {
             return false;
         }
-        Plugin::Tasks()->AddTask(task);
-        return true;
+        try {
+            Plugin::Tasks()->AddTask(task);
+            return true;
+        } catch (...) {
+            delete task;
+            stopped = true;
+            started = false;
+            return false;
+        }
     }
 }

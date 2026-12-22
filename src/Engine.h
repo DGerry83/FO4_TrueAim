@@ -55,6 +55,7 @@ namespace TrueAim::Engine
     bool ReadNodeTransform(const void* node, NodeTransformSnapshot& out) noexcept;
     bool ReadLocalTransform(const void* node, NodeTransformSnapshot& out) noexcept;
     bool IsNiNode(const void* object) noexcept;
+    std::uint64_t TransformReadExceptionCount() noexcept;
 
     bool IsFinite(Vec3Snapshot value) noexcept;
     float Dot(Vec3Snapshot a, Vec3Snapshot b) noexcept;
