@@ -2,8 +2,41 @@
 
 #include "BaselineTypes.h"
 
+#include <array>
+
 namespace TrueAim::Engine
 {
+    struct LaunchAddressProfile
+    {
+        std::uintptr_t fillCall;
+        std::uintptr_t launchCall;
+        std::uintptr_t fillTarget;
+        std::uintptr_t launchTarget;
+        std::array<std::uint8_t, 5> fillTrailing;
+        std::array<std::uint8_t, 5> launchTrailing;
+        std::size_t fillTrailingSize;
+        std::size_t launchTrailingSize;
+    };
+
+    struct EngineAddressProfile
+    {
+        const char* name;
+        std::uintptr_t player;
+        std::uintptr_t playerCamera;
+        std::uintptr_t cellWorld;
+        std::uintptr_t rayCastWorld;
+        std::uintptr_t actorInPowerArmor;
+        std::uintptr_t getEquippedWeapon;
+        std::uintptr_t isAttacking;
+        std::uintptr_t fireNode;
+        std::uintptr_t lookupRefByHandle;
+        LaunchAddressProfile launch;
+    };
+
+    bool ConfigureRuntime(std::uint32_t runtimeVersion) noexcept;
+    const EngineAddressProfile& Addresses() noexcept;
+    const char* RuntimeName() noexcept;
+
     std::uintptr_t ModuleBase() noexcept;
     const void* Player() noexcept;
     bool IsPlayer(const void* candidate) noexcept;

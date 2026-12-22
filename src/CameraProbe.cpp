@@ -10,9 +10,6 @@ namespace TrueAim::CameraProbe
 {
     namespace
     {
-        constexpr std::uintptr_t kPlayerCameraRva = 0x058CEB28;
-        constexpr std::uintptr_t kCellWorldRva = 0x003B49A0;
-        constexpr std::uintptr_t kRayCastWorldRva = 0x00822D90;
         constexpr std::uintptr_t kCameraNodeOffset = 0x20;
         constexpr std::uintptr_t kCurrentCameraStateOffset = 0x28;
         constexpr std::uintptr_t kCameraStatesOffset = 0xE0;
@@ -34,7 +31,7 @@ namespace TrueAim::CameraProbe
         {
             __try {
                 const auto camera = *reinterpret_cast<const std::uintptr_t*>(
-                    Engine::ModuleBase() + kPlayerCameraRva);
+                    Engine::ModuleBase() + Engine::Addresses().playerCamera);
                 if (!camera) {
                     return -1;
                 }
@@ -59,7 +56,7 @@ namespace TrueAim::CameraProbe
         {
             __try {
                 const auto camera = *reinterpret_cast<const std::uintptr_t*>(
-                    Engine::ModuleBase() + kPlayerCameraRva);
+                    Engine::ModuleBase() + Engine::Addresses().playerCamera);
                 if (!camera) {
                     return false;
                 }
@@ -92,7 +89,7 @@ namespace TrueAim::CameraProbe
                 }
 
                 using GetWorldFn = void* (*)(const void* cell);
-                const auto getWorld = reinterpret_cast<GetWorldFn>(Engine::ModuleBase() + kCellWorldRva);
+                const auto getWorld = reinterpret_cast<GetWorldFn>(Engine::ModuleBase() + Engine::Addresses().cellWorld);
                 return getWorld(reinterpret_cast<const void*>(cell));
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 return nullptr;
@@ -110,7 +107,7 @@ namespace TrueAim::CameraProbe
                 using RayCastWorldFn = bool (*)(const void* world,
                     const Vec3Snapshot* from, Vec3Snapshot* inOutTo);
                 const auto rayCast = reinterpret_cast<RayCastWorldFn>(
-                    Engine::ModuleBase() + kRayCastWorldRva);
+                    Engine::ModuleBase() + Engine::Addresses().rayCastWorld);
                 hit = rayCast(world, &from, &to);
                 focus = to;
                 return Engine::IsFinite(focus);

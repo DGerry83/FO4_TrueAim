@@ -1,5 +1,7 @@
 #include "Engine.h"
 
+#include "F4SE.h"
+
 #include <Windows.h>
 
 #include <algorithm>
@@ -11,10 +13,6 @@ namespace TrueAim::Engine
 {
     namespace
     {
-        constexpr std::uintptr_t kPlayerRva = 0x05AA4388;
-        constexpr std::uintptr_t kActorInPowerArmorRva = 0x009CC980;
-        constexpr std::uintptr_t kGetEquippedWeaponRva = 0x00713BF0;
-        constexpr std::uintptr_t kIsAttackingRva = 0x00E00A20;
         constexpr std::uintptr_t kActorProcessOffset = 0x300;
         constexpr std::uintptr_t kWeaponTypeOffset = 0x2CF;
         constexpr std::uintptr_t kFormIdOffset = 0x14;
@@ -25,6 +23,22 @@ namespace TrueAim::Engine
         constexpr std::uintptr_t kTransformPositionOffset = 0x30;
         constexpr std::uintptr_t kTransformScaleOffset = 0x3C;
         constexpr float kNormalizationEpsilon = 1.0e-6F;
+
+        const EngineAddressProfile kOgAddresses{
+            "1.10.163.0",
+            0x05AA4388, 0x058CEB28, 0x003B49A0, 0x00822D90, 0x009CC980,
+            0x00713BF0, 0x00E00A20, 0x00D979B0, 0x0000AB60,
+            { 0x0034D656, 0x0034D97E, 0x00FCADA0, 0x00FCA260,
+                { 0x84, 0xC0, 0x75, 0x21, 0x00 }, { 0x48, 0x8D, 0x54, 0x24, 0x50 }, 4, 5 }
+        };
+        const EngineAddressProfile kAeAddresses{
+            "1.11.240.0",
+            0x031EDE50, 0x030E6E58, 0x004CAA60, 0x0081CDE0, 0x009893F0,
+            0x00CC1300, 0x00CD1FD0, 0x00C82B60, 0x0022D060,
+            { 0x00479C35, 0x0047A096, 0x00E42EA0, 0x00E421E0,
+                { 0x84, 0xC0, 0x75, 0x25, 0x00 }, { 0x48, 0x8B, 0xDE, 0x00, 0x00 }, 4, 3 }
+        };
+        const EngineAddressProfile* g_addresses{};
 
         Vec3Snapshot ReadVec3(std::uintptr_t address)
         {
@@ -101,6 +115,30 @@ namespace TrueAim::Engine
         }
     }
 
+    bool ConfigureRuntime(std::uint32_t runtimeVersion) noexcept
+    {
+        if (runtimeVersion == RUNTIME_VERSION_1_10_163) {
+            g_addresses = &kOgAddresses;
+            return true;
+        }
+        if (runtimeVersion == MAKE_EXE_VERSION(1, 11, 240)) {
+            g_addresses = &kAeAddresses;
+            return true;
+        }
+        g_addresses = nullptr;
+        return false;
+    }
+
+    const EngineAddressProfile& Addresses() noexcept
+    {
+        return *g_addresses;
+    }
+
+    const char* RuntimeName() noexcept
+    {
+        return g_addresses ? g_addresses->name : "unsupported";
+    }
+
     std::uintptr_t ModuleBase() noexcept
     {
         static const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
@@ -110,7 +148,7 @@ namespace TrueAim::Engine
     const void* Player() noexcept
     {
         __try {
-            return *reinterpret_cast<const void* const*>(ModuleBase() + kPlayerRva);
+            return *reinterpret_cast<const void* const*>(ModuleBase() + Addresses().player);
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             return nullptr;
         }
@@ -130,7 +168,7 @@ namespace TrueAim::Engine
         __try {
             using ActorInPowerArmorFn = bool (*)(const void* actor);
             const auto actorInPowerArmor = reinterpret_cast<ActorInPowerArmorFn>(
-                ModuleBase() + kActorInPowerArmorRva);
+                ModuleBase() + Addresses().actorInPowerArmor);
             return actorInPowerArmor(actor);
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             return true;
@@ -174,7 +212,7 @@ namespace TrueAim::Engine
             }
             using GetEquippedWeaponFn = bool (*)(const void* process, std::uint32_t equipIndex, Equipped* out);
             const auto getEquippedWeapon = reinterpret_cast<GetEquippedWeaponFn>(
-                Engine::ModuleBase() + kGetEquippedWeaponRva);
+                Engine::ModuleBase() + Addresses().getEquippedWeapon);
             if (!getEquippedWeapon(reinterpret_cast<const void*>(process), equipIndex, &item) || !item.weapon) {
                 ReleaseEquipped(item.instance, item.data);
                 return -1;
@@ -196,7 +234,7 @@ namespace TrueAim::Engine
         }
         __try {
             using IsAttackingFn = bool (*)(const void* actor, std::uint32_t equipIndex);
-            const auto isAttacking = reinterpret_cast<IsAttackingFn>(ModuleBase() + kIsAttackingRva);
+            const auto isAttacking = reinterpret_cast<IsAttackingFn>(ModuleBase() + Addresses().isAttacking);
             return isAttacking(actor, 2);
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             return true;

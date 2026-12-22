@@ -2,13 +2,54 @@
 
 #include "BaselineRecorder.h"
 #include "DearUI.h"
+#include "Engine.h"
 #include "Log.h"
 #include "PluginServices.h"
 #include "PoseProbe.h"
 #include "Settings.h"
 
+#include <string>
+
 namespace
 {
+    struct PluginVersionData
+    {
+        std::uint32_t dataVersion{ 1 };
+        std::uint32_t pluginVersion{};
+        char pluginName[256]{};
+        char author[256]{};
+        std::uint32_t addressIndependence{};
+        std::uint32_t structureIndependence{};
+        std::uint32_t compatibleVersions[16]{};
+        std::uint32_t xseMinimum{};
+        const std::uint32_t reservedNonBreaking{};
+        const std::uint32_t reservedBreaking{};
+        const std::uint8_t reserved[512]{};
+    };
+    static_assert(offsetof(PluginVersionData, addressIndependence) == 0x208);
+    static_assert(offsetof(PluginVersionData, structureIndependence) == 0x20C);
+    static_assert(offsetof(PluginVersionData, compatibleVersions) == 0x210);
+    static_assert(sizeof(PluginVersionData) == 0x45C);
+
+    template <std::size_t N>
+    constexpr void CopyText(char(&destination)[N], const char* source) noexcept
+    {
+        for (std::size_t index = 0; index + 1 < N && source[index]; ++index) {
+            destination[index] = source[index];
+        }
+    }
+
+    constexpr PluginVersionData MakePluginVersion() noexcept
+    {
+        PluginVersionData data{};
+        data.pluginVersion = MAKE_EXE_VERSION(1, 0, 0);
+        CopyText(data.pluginName, "TrueAim");
+        CopyText(data.author, "DGerry83");
+        data.compatibleVersions[0] = RUNTIME_VERSION_1_10_163;
+        data.compatibleVersions[1] = MAKE_EXE_VERSION(1, 11, 240);
+        return data;
+    }
+
     PluginHandle g_pluginHandle = static_cast<PluginHandle>(kPluginHandle_Invalid);
     F4SETrampolineInterface* g_trampoline{};
     F4SETaskInterface* g_tasks{};
@@ -32,9 +73,11 @@ namespace
 
     bool Compatible(const F4SEInterface* api) noexcept
     {
-        return api && !api->isEditor && api->runtimeVersion == RUNTIME_VERSION_1_10_163;
+        return api && !api->isEditor && TrueAim::Engine::ConfigureRuntime(api->runtimeVersion);
     }
 }
+
+extern "C" __declspec(dllexport) constinit PluginVersionData F4SEPlugin_Version = MakePluginVersion();
 
 namespace TrueAim::Plugin
 {
@@ -113,7 +156,7 @@ extern "C" __declspec(dllexport) bool F4SEPlugin_Load(const F4SEInterface* api)
         return false;
     }
 
-    TrueAim::Log::Write("TrueAim 0.1.0-dev runtime=1.10.163.0");
+    TrueAim::Log::Write(std::string("TrueAim 1.0.0 runtime=") + TrueAim::Engine::RuntimeName());
     TrueAim::Settings::Initialize();
     if (!TrueAim::Plugin::EnsureBaseline()) {
         TrueAim::Log::Write("Load failed: baseline initialization");

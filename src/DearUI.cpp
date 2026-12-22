@@ -126,7 +126,7 @@ namespace TrueAim::DearUI
             DMUI_ClientDescriptor client{};
             client.id = "trueaim";
             client.displayName = "TrueAim";
-            client.version = DMUI_MAKE_VERSION(0, 1);
+            client.version = DMUI_MAKE_VERSION(1, 0);
             client.onHostReady = &OnHostReady;
             client.onHostUnavailable = &OnHostUnavailable;
             client.capabilities = DMUI_CLIENT_CAPABILITY_NONE;

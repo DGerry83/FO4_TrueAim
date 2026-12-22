@@ -8,7 +8,6 @@ namespace TrueAim::ProjectileProbe
 {
     namespace
     {
-        constexpr std::uintptr_t kLookupRefByHandleRva = 0x0000AB60;
         constexpr std::uintptr_t kMovementDirectionOffset = 0x180;
         constexpr std::uintptr_t kVelocityOffset = 0x18C;
         constexpr std::uintptr_t kShooterHandleOffset = 0x1A8;
@@ -22,7 +21,7 @@ namespace TrueAim::ProjectileProbe
         {
             __try {
                 const auto lookup = reinterpret_cast<LookupRefFn>(
-                    Engine::ModuleBase() + kLookupRefByHandleRva);
+                    Engine::ModuleBase() + Engine::Addresses().lookupRefByHandle);
                 return lookup(&handle, &reference);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 return false;
@@ -34,7 +33,7 @@ namespace TrueAim::ProjectileProbe
             __try {
                 std::uint32_t zero{};
                 const auto lookup = reinterpret_cast<LookupRefFn>(
-                    Engine::ModuleBase() + kLookupRefByHandleRva);
+                    Engine::ModuleBase() + Engine::Addresses().lookupRefByHandle);
                 lookup(&zero, &reference);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
             }

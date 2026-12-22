@@ -10,7 +10,6 @@ namespace TrueAim::WeaponPoseProbe
 {
     namespace
     {
-        constexpr std::uintptr_t kGetFireNodeRva = 0x00D979B0;
         constexpr std::uintptr_t kProjectileFlagsOffset = 0xC0;
         constexpr std::uintptr_t kProjectileGravityOffset = 0xC4;
         constexpr std::uintptr_t kProjectileSpeedOffset = 0xC8;
@@ -40,7 +39,7 @@ namespace TrueAim::WeaponPoseProbe
             __try {
                 using GetFireNodeFn = const void* (*)(const void* actor, std::uint32_t equipIndex);
                 const auto getFireNode = reinterpret_cast<GetFireNodeFn>(
-                    Engine::ModuleBase() + kGetFireNodeRva);
+                    Engine::ModuleBase() + Engine::Addresses().fireNode);
                 return getFireNode(launch.shooter, launch.equipIndex);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 return nullptr;

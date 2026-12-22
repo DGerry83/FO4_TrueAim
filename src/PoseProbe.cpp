@@ -25,7 +25,6 @@ namespace TrueAim::PoseProbe
 {
     namespace
     {
-        constexpr std::uintptr_t kGetFireNodeRva = 0x00D979B0;
         constexpr std::uintptr_t kParentOffset = 0x28;
         constexpr std::uintptr_t kChildrenOffset = 0x128;
         constexpr std::uintptr_t kChildCountOffset = 0x132;
@@ -83,6 +82,17 @@ namespace TrueAim::PoseProbe
         const void* correctionNode{};
         const void* correctionParent{};
         const void* targetNode{};
+        std::array<void*, 0x43> correctionVtable{};
+        void* originalUpdateControllersFn{};
+        void* originalUpdateTransformsFn{};
+        void* originalUpdateWorldDataFn{};
+        std::uint32_t internalUpdateDepth{};
+        std::uint64_t engineControllerCalls{};
+        std::uint64_t engineTransformCalls{};
+        std::uint64_t engineWorldCalls{};
+        std::uint64_t engineReapplyChanges{};
+        std::uint64_t lastEngineUpdateTick{};
+        bool lastEngineLocalMatches{};
         NodeTransformSnapshot originalLocal{};
         NodeTransformSnapshot lastWrittenLocal{};
         Quaternion smoothedCorrection{};
@@ -127,7 +137,7 @@ namespace TrueAim::PoseProbe
             __try {
                 using GetFireNodeFn = const void* (*)(const void* actor, std::uint32_t equipIndex);
                 const auto getFireNode = reinterpret_cast<GetFireNodeFn>(
-                    Engine::ModuleBase() + kGetFireNodeRva);
+                    Engine::ModuleBase() + Engine::Addresses().fireNode);
                 return getFireNode(player, 0);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 return nullptr;
@@ -148,6 +158,8 @@ namespace TrueAim::PoseProbe
         };
         static_assert(sizeof(UpdateData) == 0x40);
 
+        using UpdateTransformsFn = void (*)(const void* node, UpdateData* data);
+
         void UpdateTransforms(const void* node) noexcept
         {
             __try {
@@ -156,11 +168,15 @@ namespace TrueAim::PoseProbe
                     return;
                 }
 
-                using UpdateTransformsFn = void (*)(const void* node, UpdateData* data);
                 const auto update = reinterpret_cast<UpdateTransformsFn>(vtable[0x36]);
                 if (update) {
                     UpdateData data{};
-                    update(node, &data);
+                    ++internalUpdateDepth;
+                    __try {
+                        update(node, &data);
+                    } __finally {
+                        --internalUpdateDepth;
+                    }
                 }
             } __except (EXCEPTION_EXECUTE_HANDLER) {
             }
@@ -806,6 +822,80 @@ namespace TrueAim::PoseProbe
             return errorDegrees >= 0.0F;
         }
 
+        void ReapplyCorrection(const void* node) noexcept
+        {
+            if (!correctionActive || targetNode != node || internalUpdateDepth != 0) {
+                return;
+            }
+            NodeTransformSnapshot current{};
+            if (!Engine::ReadLocalTransform(node, current)) {
+                return;
+            }
+            lastEngineUpdateTick = GetTickCount64();
+            lastEngineLocalMatches = SameTransform(current, lastWrittenLocal);
+            if (lastEngineLocalMatches) {
+                return;
+            }
+
+            originalLocal = current;
+            auto corrected = current;
+            CopyMatrix(Multiply(ToMatrix(lastDisplayedCorrection), ToMatrix(current.rotation)), corrected.rotation);
+            WriteLocalTransform(node, corrected);
+            lastWrittenLocal = corrected;
+            ++engineReapplyChanges;
+        }
+
+        void CorrectionUpdateControllers(const void* node, UpdateData* data) noexcept
+        {
+            ++engineControllerCalls;
+            reinterpret_cast<UpdateTransformsFn>(originalUpdateControllersFn)(node, data);
+            ReapplyCorrection(node);
+        }
+
+        void CorrectionUpdateTransforms(const void* node, UpdateData* data) noexcept
+        {
+            if (internalUpdateDepth == 0) {
+                ++engineTransformCalls;
+                ReapplyCorrection(node);
+            }
+            reinterpret_cast<UpdateTransformsFn>(originalUpdateTransformsFn)(node, data);
+        }
+
+        void CorrectionUpdateWorldData(const void* node, UpdateData* data) noexcept
+        {
+            if (internalUpdateDepth == 0) {
+                ++engineWorldCalls;
+                ReapplyCorrection(node);
+            }
+            reinterpret_cast<UpdateTransformsFn>(originalUpdateWorldDataFn)(node, data);
+        }
+
+        const void* InstallCorrectionTarget(const void* chest) noexcept
+        {
+            if (!chest) {
+                return nullptr;
+            }
+            auto** vtable = *reinterpret_cast<void***>(const_cast<void*>(chest));
+            if (!vtable) {
+                return nullptr;
+            }
+            __try {
+                originalUpdateControllersFn = vtable[0x28];
+                originalUpdateTransformsFn = vtable[0x36];
+                originalUpdateWorldDataFn = vtable[0x34];
+                for (std::size_t index = 0; index < correctionVtable.size(); ++index) {
+                    correctionVtable[index] = vtable[index];
+                }
+                correctionVtable[0x28] = &CorrectionUpdateControllers;
+                correctionVtable[0x36] = &CorrectionUpdateTransforms;
+                correctionVtable[0x34] = &CorrectionUpdateWorldData;
+                *reinterpret_cast<void***>(const_cast<void*>(chest)) = correctionVtable.data();
+                return chest;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return nullptr;
+            }
+        }
+
         bool EnsureCorrectionNode(const void* fireNode) noexcept
         {
             if (correctionNode && correctionParent) {
@@ -813,16 +903,31 @@ namespace TrueAim::PoseProbe
             }
             correctionNode = nullptr;
             correctionParent = nullptr;
+            const void* chest{};
             const auto* current = fireNode;
             for (std::uint32_t depth = 0; current && depth < kMaxDepth; ++depth) {
                 NodeTransformSnapshot info{};
-                if (Engine::ReadNodeTransform(current, info) &&
-                    std::strcmp(info.nodeName, "Chest_Offset") == 0) {
-                    correctionNode = current;
-                    correctionParent = Parent(current);
-                    break;
+                if (Engine::ReadNodeTransform(current, info)) {
+                    if (std::strcmp(info.nodeName, "Chest_Offset") == 0) {
+                        correctionNode = current;
+                        correctionParent = Parent(current);
+                        break;
+                    }
+                    if (!chest && std::strcmp(info.nodeName, "Chest") == 0) {
+                        chest = current;
+                    }
                 }
                 current = Parent(current);
+            }
+            if (!correctionNode && chest) {
+                correctionNode = InstallCorrectionTarget(chest);
+                correctionParent = Parent(correctionNode);
+                if (correctionNode && Settings::DebugLogging()) {
+                    std::ostringstream out;
+                    out << "M3B correction created node=" << correctionNode
+                        << " parent=" << correctionParent;
+                    Log::Write(out.str());
+                }
             }
             if ((!correctionNode || !correctionParent) && Settings::DebugLogging()) {
                 std::ostringstream out;
@@ -966,7 +1071,13 @@ namespace TrueAim::PoseProbe
                     << " requested_correction_deg=" << requestedDegrees
                     << " entry_blend=" << entryBlend
                     << " applied_correction_deg=" << CorrectionDegrees(displayedCorrection)
-                    << " residual_error_deg=" << finalError;
+                    << " residual_error_deg=" << finalError
+                    << " engine_controller_calls=" << engineControllerCalls
+                    << " engine_transform_calls=" << engineTransformCalls
+                    << " engine_world_calls=" << engineWorldCalls
+                    << " engine_reapply_changes=" << engineReapplyChanges
+                    << " engine_local_matches=" << lastEngineLocalMatches
+                    << " engine_update_age_ms=" << (lastEngineUpdateTick ? now - lastEngineUpdateTick : 0);
                 Log::Write(out.str());
                 LogNode("corrected_Chest_Offset", correctionNode);
             }
@@ -1125,6 +1236,13 @@ namespace TrueAim::PoseProbe
         correctionNode = nullptr;
         correctionParent = nullptr;
         targetNode = nullptr;
+        internalUpdateDepth = 0;
+        engineControllerCalls = 0;
+        engineTransformCalls = 0;
+        engineWorldCalls = 0;
+        engineReapplyChanges = 0;
+        lastEngineUpdateTick = 0;
+        lastEngineLocalMatches = false;
         originalLocal = NodeTransformSnapshot{};
         lastWrittenLocal = NodeTransformSnapshot{};
         smoothedCorrection = Quaternion{};

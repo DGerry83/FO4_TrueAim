@@ -17,15 +17,8 @@ namespace TrueAim::LaunchProbe
 {
     namespace
     {
-        constexpr std::uintptr_t kFillCallRva = 0x0034D656;
-        constexpr std::uintptr_t kLaunchCallRva = 0x0034D97E;
-        constexpr std::uintptr_t kFillTargetRva = 0x00FCADA0;
-        constexpr std::uintptr_t kLaunchTargetRva = 0x00FCA260;
         constexpr std::size_t kCallSize = 5;
         constexpr std::size_t kRelaySize = 14;
-
-        constexpr std::uint8_t kFillTrailing[] = { 0x84, 0xC0, 0x75, 0x21 };
-        constexpr std::uint8_t kLaunchTrailing[] = { 0x48, 0x8D, 0x54, 0x24, 0x50 };
 
         struct CallSite
         {
@@ -161,7 +154,7 @@ namespace TrueAim::LaunchProbe
         {
             using FillFn = bool (*)(LaunchDataView*);
             const auto original = reinterpret_cast<FillFn>(g_fillOriginalTarget
-                ? g_fillOriginalTarget : Engine::ModuleBase() + kFillTargetRva);
+                ? g_fillOriginalTarget : Engine::ModuleBase() + Engine::Addresses().launch.fillTarget);
             const auto result = original(data);
 
             if (Eligible(data)) {
@@ -199,7 +192,7 @@ namespace TrueAim::LaunchProbe
             }
 
             using LaunchFn = void* (*)(std::uint32_t*, LaunchDataView*, void*, void*);
-            const auto original = reinterpret_cast<LaunchFn>(Engine::ModuleBase() + kLaunchTargetRva);
+            const auto original = reinterpret_cast<LaunchFn>(Engine::ModuleBase() + Engine::Addresses().launch.launchTarget);
             const auto result = original(outputHandle, data, a3, a4);
 
             if (eligible) {
@@ -228,8 +221,11 @@ namespace TrueAim::LaunchProbe
             return false;
         }
 
-        const CallSite fill{ kFillCallRva, kFillTargetRva, kFillTrailing, sizeof(kFillTrailing) };
-        const CallSite launch{ kLaunchCallRva, kLaunchTargetRva, kLaunchTrailing, sizeof(kLaunchTrailing) };
+        const auto& addresses = Engine::Addresses().launch;
+        const CallSite fill{ addresses.fillCall, addresses.fillTarget,
+            addresses.fillTrailing.data(), addresses.fillTrailingSize };
+        const CallSite launch{ addresses.launchCall, addresses.launchTarget,
+            addresses.launchTrailing.data(), addresses.launchTrailingSize };
         if (!ValidSites(base, fill, launch)) {
             LogCallSiteMismatch(base, fill);
             LogCallSiteMismatch(base, launch);
@@ -240,7 +236,7 @@ namespace TrueAim::LaunchProbe
         const auto fillSite = base + fill.rva;
         const auto launchSite = base + launch.rva;
         g_fillOriginalTarget = ReadCallTarget(base, fill);
-        if (g_fillOriginalTarget != base + kFillTargetRva) {
+        if (g_fillOriginalTarget != base + addresses.fillTarget) {
             std::ostringstream out;
             out << std::hex << std::showbase
                 << "Launch observer chaining previous fill target=" << g_fillOriginalTarget;
@@ -294,7 +290,11 @@ namespace TrueAim::LaunchProbe
         }
 
         g_installed = true;
-        Log::Write("Launch observer installed: fill=0x34D656 launch=0x34D97E");
+        std::ostringstream installed;
+        installed << std::hex << std::showbase
+            << "Launch observer installed: fill=" << addresses.fillCall
+            << " launch=" << addresses.launchCall;
+        Log::Write(installed.str());
         return true;
     }
 }
