@@ -81,6 +81,8 @@ namespace TrueAim::PoseProbe
         bool hierarchyLogged{};
         bool cameraErrorLogged{};
         bool targetErrorLogged{};
+        bool updateExceptionLogged{};
+        std::size_t nonNodeLeafCount{};
         bool correctionActive{};
         bool correctionInitialized{};
         const void* rootNode{};
@@ -464,7 +466,7 @@ namespace TrueAim::PoseProbe
 
         void LogChildren(const void* node)
         {
-            if (!Settings::DebugLogging()) {
+            if (!Settings::DebugLogging() || !Engine::IsNiNode(node)) {
                 return;
             }
             const auto nodeAddress = reinterpret_cast<std::uintptr_t>(node);
@@ -556,6 +558,11 @@ namespace TrueAim::PoseProbe
                 Log::Write(out.str());
             }
 
+            if (!Engine::IsNiNode(node)) {
+                ++nonNodeLeafCount;
+                return;
+            }
+
             if (std::strcmp(info.nodeName, "LArm_Hand") == 0) {
                 leftHand = node;
             } else if (!leftHand && ContainsInsensitive(name, "larm") && ContainsInsensitive(name, "hand")) {
@@ -612,6 +619,7 @@ namespace TrueAim::PoseProbe
             if (Settings::DebugLogging()) {
                 std::ostringstream out;
                 out << "M3B capture summary visited=" << visitedCount << " feet=" << footCount
+                    << " non_node_leaves=" << nonNodeLeafCount
                     << " root=" << rootNode << " leftHand=" << leftHand
                     << " rightHand=" << rightHand << " weapon=" << weaponNode;
                 Log::Write(out.str());
@@ -871,32 +879,59 @@ namespace TrueAim::PoseProbe
             ++engineReapplyChanges;
         }
 
+        void UninstallCorrectionTarget() noexcept;
+
+        void HandleUpdateException(const char* kind) noexcept
+        {
+            try {
+                ClearCorrectionState();
+                UninstallCorrectionTarget();
+                if (!updateExceptionLogged) {
+                    updateExceptionLogged = true;
+                    Log::Write(std::string("M3B update exception kind=") + kind);
+                }
+            } catch (...) {
+            }
+        }
+
         void CorrectionUpdateControllers(const void* node, UpdateData* data) noexcept
         {
             const std::lock_guard lock(correctionMutex);
             ++engineControllerCalls;
-            reinterpret_cast<UpdateTransformsFn>(originalUpdateControllersFn)(node, data);
-            ReapplyCorrection(node);
+            try {
+                reinterpret_cast<UpdateTransformsFn>(originalUpdateControllersFn)(node, data);
+                ReapplyCorrection(node);
+            } catch (...) {
+                HandleUpdateException("controllers");
+            }
         }
 
         void CorrectionUpdateTransforms(const void* node, UpdateData* data) noexcept
         {
             const std::lock_guard lock(correctionMutex);
-            if (internalUpdateDepth == 0) {
-                ++engineTransformCalls;
-                ReapplyCorrection(node);
+            try {
+                if (internalUpdateDepth == 0) {
+                    ++engineTransformCalls;
+                    ReapplyCorrection(node);
+                }
+                reinterpret_cast<UpdateTransformsFn>(originalUpdateTransformsFn)(node, data);
+            } catch (...) {
+                HandleUpdateException("transforms");
             }
-            reinterpret_cast<UpdateTransformsFn>(originalUpdateTransformsFn)(node, data);
         }
 
         void CorrectionUpdateWorldData(const void* node, UpdateData* data) noexcept
         {
             const std::lock_guard lock(correctionMutex);
-            if (internalUpdateDepth == 0) {
-                ++engineWorldCalls;
-                ReapplyCorrection(node);
+            try {
+                if (internalUpdateDepth == 0) {
+                    ++engineWorldCalls;
+                    ReapplyCorrection(node);
+                }
+                reinterpret_cast<UpdateTransformsFn>(originalUpdateWorldDataFn)(node, data);
+            } catch (...) {
+                HandleUpdateException("world_data");
             }
-            reinterpret_cast<UpdateTransformsFn>(originalUpdateWorldDataFn)(node, data);
         }
 
         const void* InstallCorrectionTarget(const void* chest) noexcept
@@ -973,6 +1008,8 @@ namespace TrueAim::PoseProbe
             hierarchyLogged = false;
             cameraErrorLogged = false;
             targetErrorLogged = false;
+            updateExceptionLogged = false;
+            nonNodeLeafCount = 0;
             rootNode = nullptr;
             leftHand = nullptr;
             rightHand = nullptr;
@@ -1215,11 +1252,16 @@ namespace TrueAim::PoseProbe
                 if (generation_ != taskGeneration || stopped) {
                     return;
                 }
-                const std::lock_guard lock(correctionMutex);
                 try {
-                    Tick();
+                    const std::lock_guard lock(correctionMutex);
+                    try {
+                        Tick();
+                    } catch (...) {
+                        Restore();
+                        stopped = true;
+                        Log::Write("M3B probe exception");
+                    }
                 } catch (...) {
-                    Restore();
                     stopped = true;
                     Log::Write("M3B probe exception");
                 }

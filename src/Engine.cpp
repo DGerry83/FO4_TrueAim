@@ -28,6 +28,7 @@ namespace TrueAim::Engine
             "1.10.163.0",
             0x05AA4388, 0x058CEB28, 0x003B49A0, 0x00822D90, 0x009CC980,
             0x00713BF0, 0x00E00A20, 0x00D979B0, 0x0000AB60,
+            0x02936C62, 0x036D89F0, 0x036D8A40,
             { 0x0034D656, 0x0034D97E, 0x00FCADA0, 0x00FCA260,
                 { 0x84, 0xC0, 0x75, 0x21, 0x00 }, { 0x48, 0x8D, 0x54, 0x24, 0x50 }, 4, 5 }
         };
@@ -35,6 +36,7 @@ namespace TrueAim::Engine
             "1.11.240.0",
             0x031EDE50, 0x030E6E58, 0x004CAA60, 0x0081CDE0, 0x009893F0,
             0x00CC1300, 0x00CD1FD0, 0x00C82B60, 0x0022D060,
+            0x022C46AE, 0x02FA4840, 0x02FA4890,
             { 0x00479C35, 0x0047A096, 0x00E42EA0, 0x00E421E0,
                 { 0x84, 0xC0, 0x75, 0x25, 0x00 }, { 0x48, 0x8B, 0xDE, 0x00, 0x00 }, 4, 3 }
         };
@@ -328,6 +330,26 @@ namespace TrueAim::Engine
     bool ReadLocalTransform(const void* node, NodeTransformSnapshot& out) noexcept
     {
         return ReadTransform(node, kNodeLocalTransformOffset, out);
+    }
+
+    bool IsNiNode(const void* object) noexcept
+    {
+        if (!object) {
+            return false;
+        }
+        try {
+            using DynamicCastFn = void* (*)(void*, std::int32_t, void*, void*, std::int32_t);
+            const auto dynamicCast = reinterpret_cast<DynamicCastFn>(
+                ModuleBase() + Addresses().rtDynamicCast);
+            return dynamicCast(
+                const_cast<void*>(object),
+                0,
+                reinterpret_cast<void*>(ModuleBase() + Addresses().niAVObjectTypeInfo),
+                reinterpret_cast<void*>(ModuleBase() + Addresses().niNodeTypeInfo),
+                0) != nullptr;
+        } catch (...) {
+            return false;
+        }
     }
 
     bool IsFinite(Vec3Snapshot value) noexcept

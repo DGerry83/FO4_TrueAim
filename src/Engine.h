@@ -30,6 +30,9 @@ namespace TrueAim::Engine
         std::uintptr_t isAttacking;
         std::uintptr_t fireNode;
         std::uintptr_t lookupRefByHandle;
+        std::uintptr_t rtDynamicCast;
+        std::uintptr_t niAVObjectTypeInfo;
+        std::uintptr_t niNodeTypeInfo;
         LaunchAddressProfile launch;
     };
 
@@ -51,6 +54,7 @@ namespace TrueAim::Engine
     LaunchDataSnapshot CopyLaunchData(const LaunchDataView& data) noexcept;
     bool ReadNodeTransform(const void* node, NodeTransformSnapshot& out) noexcept;
     bool ReadLocalTransform(const void* node, NodeTransformSnapshot& out) noexcept;
+    bool IsNiNode(const void* object) noexcept;
 
     bool IsFinite(Vec3Snapshot value) noexcept;
     float Dot(Vec3Snapshot a, Vec3Snapshot b) noexcept;
