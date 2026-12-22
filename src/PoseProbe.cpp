@@ -68,6 +68,12 @@ namespace TrueAim::PoseProbe
             Vec3Snapshot direction{};
         };
 
+        struct CorrectionVtable
+        {
+            void* rttiLocator{};
+            std::array<void*, 0x43> functions{};
+        };
+
         std::uint32_t sampleIndex{};
         std::uint64_t nextSampleTick{};
         std::atomic_bool stopped{};
@@ -85,7 +91,7 @@ namespace TrueAim::PoseProbe
         const void* correctionParent{};
         const void* targetNode{};
         std::array<void*, 0x43> correctionSourceVtable{};
-        std::array<void*, 0x43> correctionVtable{};
+        CorrectionVtable correctionVtable{};
         void* originalUpdateControllersFn{};
         void* originalUpdateTransformsFn{};
         void* originalUpdateWorldDataFn{};
@@ -904,7 +910,7 @@ namespace TrueAim::PoseProbe
                     return nullptr;
                 }
                 if (installedCorrectionNode == chest) {
-                    return vtable == correctionVtable.data() ? chest : nullptr;
+                    return vtable == correctionVtable.functions.data() ? chest : nullptr;
                 }
                 if (installedCorrectionNode) {
                     return nullptr;
@@ -913,26 +919,29 @@ namespace TrueAim::PoseProbe
                     originalUpdateControllersFn = vtable[0x28];
                     originalUpdateTransformsFn = vtable[0x36];
                     originalUpdateWorldDataFn = vtable[0x34];
-                    if (!originalUpdateControllersFn || !originalUpdateTransformsFn || !originalUpdateWorldDataFn) {
+                    correctionVtable.rttiLocator = vtable[-1];
+                    if (!originalUpdateControllersFn || !originalUpdateTransformsFn || !originalUpdateWorldDataFn ||
+                        !correctionVtable.rttiLocator) {
                         return nullptr;
                     }
-                    for (std::size_t index = 0; index < correctionVtable.size(); ++index) {
+                    for (std::size_t index = 0; index < correctionVtable.functions.size(); ++index) {
                         correctionSourceVtable[index] = vtable[index];
-                        correctionVtable[index] = vtable[index];
+                        correctionVtable.functions[index] = vtable[index];
                     }
-                    correctionVtable[0x28] = &CorrectionUpdateControllers;
-                    correctionVtable[0x36] = &CorrectionUpdateTransforms;
-                    correctionVtable[0x34] = &CorrectionUpdateWorldData;
+                    correctionVtable.functions[0x28] = &CorrectionUpdateControllers;
+                    correctionVtable.functions[0x36] = &CorrectionUpdateTransforms;
+                    correctionVtable.functions[0x34] = &CorrectionUpdateWorldData;
                     correctionVtableInitialized = true;
-                } else if (vtable != correctionVtable.data() &&
-                    std::memcmp(vtable, correctionSourceVtable.data(), sizeof(correctionSourceVtable)) != 0) {
+                } else if (vtable != correctionVtable.functions.data() &&
+                    (vtable[-1] != correctionVtable.rttiLocator ||
+                        std::memcmp(vtable, correctionSourceVtable.data(), sizeof(correctionSourceVtable)) != 0)) {
                     return nullptr;
                 }
 
-                installedOriginalVtable = vtable == correctionVtable.data()
+                installedOriginalVtable = vtable == correctionVtable.functions.data()
                     ? correctionSourceVtable.data() : vtable;
                 installedCorrectionNode = chest;
-                *reinterpret_cast<void***>(const_cast<void*>(chest)) = correctionVtable.data();
+                *reinterpret_cast<void***>(const_cast<void*>(chest)) = correctionVtable.functions.data();
                 return chest;
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 return nullptr;
@@ -946,7 +955,7 @@ namespace TrueAim::PoseProbe
             }
             __try {
                 auto* const* vtable = *reinterpret_cast<void* const**>(const_cast<void*>(installedCorrectionNode));
-                if (vtable == correctionVtable.data() && installedOriginalVtable) {
+                if (vtable == correctionVtable.functions.data() && installedOriginalVtable) {
                     *reinterpret_cast<void***>(const_cast<void*>(installedCorrectionNode)) =
                         const_cast<void**>(installedOriginalVtable);
                 }
@@ -1031,7 +1040,8 @@ namespace TrueAim::PoseProbe
             if (targetChanged && correctionNode && !nativeOffset && Settings::DebugLogging()) {
                 std::ostringstream out;
                 out << "M3B correction created node=" << correctionNode
-                    << " parent=" << correctionParent;
+                    << " parent=" << correctionParent
+                    << " rtti=" << correctionVtable.rttiLocator;
                 Log::Write(out.str());
             }
             if ((!correctionNode || !correctionParent) && Settings::DebugLogging()) {

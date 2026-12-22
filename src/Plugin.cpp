@@ -42,7 +42,7 @@ namespace
     constexpr PluginVersionData MakePluginVersion() noexcept
     {
         PluginVersionData data{};
-        data.pluginVersion = MAKE_EXE_VERSION(1, 0, 1);
+        data.pluginVersion = MAKE_EXE_VERSION(1, 0, 2);
         CopyText(data.pluginName, "TrueAim");
         CopyText(data.author, "DGerry83");
         data.compatibleVersions[0] = RUNTIME_VERSION_1_10_163;
@@ -164,7 +164,7 @@ extern "C" __declspec(dllexport) bool F4SEPlugin_Load(const F4SEInterface* api)
         return false;
     }
 
-    TrueAim::Log::Write(std::string("TrueAim 1.0.1 runtime=") + TrueAim::Engine::RuntimeName());
+    TrueAim::Log::Write(std::string("TrueAim 1.0.2 runtime=") + TrueAim::Engine::RuntimeName());
     TrueAim::Settings::Initialize();
     if (!TrueAim::Plugin::EnsureBaseline()) {
         TrueAim::Log::Write("Load failed: baseline initialization");
