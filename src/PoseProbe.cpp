@@ -1435,8 +1435,13 @@ namespace TrueAim::PoseProbe
 
             void Run() noexcept override
             {
-                if (!StartOnTaskThread(generation_)) {
-                    Log::Write("Probe initialization failed");
+                try {
+                    if (!StartOnTaskThread(generation_)) {
+                        Log::Write("Probe initialization failed");
+                    }
+                } catch (...) {
+                    stopped = true;
+                    started = false;
                 }
             }
 

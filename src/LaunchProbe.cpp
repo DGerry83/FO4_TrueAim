@@ -40,6 +40,7 @@ namespace TrueAim::LaunchProbe
         ILaunchSink* g_sink{};
         bool g_installed{};
         std::uintptr_t g_fillOriginalTarget{};
+        std::uintptr_t g_launchOriginalTarget{};
         std::atomic<FillId> g_nextFill{ 1 };
         std::atomic<ShotId> g_nextShot{ 1 };
         thread_local FillContext g_fill;
@@ -64,9 +65,46 @@ namespace TrueAim::LaunchProbe
                     site.trailing, site.trailingSize) == 0;
         }
 
+        bool OwnedByTPSAimFix(std::uintptr_t relay) noexcept
+        {
+            __try {
+                if (*reinterpret_cast<const std::uint32_t*>(relay) != 0x000025FF ||
+                    *reinterpret_cast<const std::uint16_t*>(relay + 4) != 0) {
+                    return false;
+                }
+                const auto destination = *reinterpret_cast<const std::uintptr_t*>(relay + 6);
+                HMODULE owner{};
+                if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    reinterpret_cast<LPCWSTR>(destination), &owner)) {
+                    return false;
+                }
+                return owner == GetModuleHandleW(L"TPSAimFix.dll");
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return false;
+            }
+        }
+
+        bool IsTPSAimFixRelayPair(std::uintptr_t base, const CallSite& fill, const CallSite& launch) noexcept
+        {
+            if (!GetModuleHandleW(L"TPSAimFix.dll")) {
+                return false;
+            }
+            const auto fillTarget = ReadCallTarget(base, fill);
+            const auto launchTarget = ReadCallTarget(base, launch);
+            if (fillTarget == base + fill.targetRva && launchTarget == base + launch.targetRva) {
+                return false;
+            }
+            return launchTarget == fillTarget + 14 &&
+                OwnedByTPSAimFix(fillTarget) && OwnedByTPSAimFix(launchTarget);
+        }
+
         bool ValidSites(std::uintptr_t base, const CallSite& fill, const CallSite& launch) noexcept
         {
-            return ValidCall(base, fill, true) && ValidCall(base, launch, false);
+            if (!ValidCall(base, fill, true)) {
+                return false;
+            }
+            return ValidCall(base, launch, false) || IsTPSAimFixRelayPair(base, fill, launch);
         }
 
         bool ReadCallSiteMismatch(std::uintptr_t base, const CallSite& site,
@@ -192,7 +230,8 @@ namespace TrueAim::LaunchProbe
             }
 
             using LaunchFn = void* (*)(std::uint32_t*, LaunchDataView*, void*, void*);
-            const auto original = reinterpret_cast<LaunchFn>(Engine::ModuleBase() + Engine::Addresses().launch.launchTarget);
+            const auto original = reinterpret_cast<LaunchFn>(g_launchOriginalTarget
+                ? g_launchOriginalTarget : Engine::ModuleBase() + Engine::Addresses().launch.launchTarget);
             const auto result = original(outputHandle, data, a3, a4);
 
             if (eligible) {
@@ -236,7 +275,14 @@ namespace TrueAim::LaunchProbe
         const auto fillSite = base + fill.rva;
         const auto launchSite = base + launch.rva;
         g_fillOriginalTarget = ReadCallTarget(base, fill);
-        if (g_fillOriginalTarget != base + addresses.fillTarget) {
+        g_launchOriginalTarget = ReadCallTarget(base, launch);
+        if (IsTPSAimFixRelayPair(base, fill, launch)) {
+            std::ostringstream out;
+            out << std::hex << std::showbase
+                << "Launch observer chaining TPSAimFix fill target=" << g_fillOriginalTarget
+                << " launch target=" << g_launchOriginalTarget;
+            Log::Write(out.str());
+        } else if (g_fillOriginalTarget != base + addresses.fillTarget) {
             std::ostringstream out;
             out << std::hex << std::showbase
                 << "Launch observer chaining previous fill target=" << g_fillOriginalTarget;
