@@ -30,7 +30,7 @@ hipFireEnabled=1
 debugLogging=0
 ```
 
-Use `1` for enabled and `0` for disabled. By default, global and ADS correction are enabled; hip-ready correction and diagnostic logging are disabled.
+Use `1` for enabled and `0` for disabled. By default, global, ADS, and hip-ready correction are enabled; diagnostic logging is disabled.
 
 ## Building
 

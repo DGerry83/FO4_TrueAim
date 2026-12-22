@@ -15,7 +15,7 @@ namespace TrueAim::Settings
     {
         std::atomic_bool globalEnabled{ true };
         std::atomic_bool adsEnabled{ true };
-        std::atomic_bool hipFireEnabled{ false };
+        std::atomic_bool hipFireEnabled{ true };
         std::atomic_bool debugLogging{ false };
         std::mutex saveMutex;
 
