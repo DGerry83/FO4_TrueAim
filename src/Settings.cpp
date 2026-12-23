@@ -2,12 +2,13 @@
 
 #include "Log.h"
 
+#include <Windows.h>
+
 #include <atomic>
 #include <fstream>
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <system_error>
 
 namespace TrueAim::Settings
 {
@@ -44,15 +45,8 @@ namespace TrueAim::Settings
                     output << "debugLogging=" << DebugLogging() << '\n';
                 }
 
-                std::error_code error;
-                std::filesystem::rename(temporary, path, error);
-                if (error) {
-                    std::error_code ignored;
-                    std::filesystem::remove(path, ignored);
-                    error.clear();
-                    std::filesystem::rename(temporary, path, error);
-                }
-                if (error) {
+                if (!MoveFileExW(temporary.c_str(), path.c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
                     Log::Write("Settings save failed: rename");
                 }
             } catch (...) {

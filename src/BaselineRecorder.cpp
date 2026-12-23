@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "PluginServices.h"
 #include "ProjectileProbe.h"
+#include "TaskScheduler.h"
 #include "WeaponPoseProbe.h"
 
 #include <Windows.h>
@@ -21,7 +22,6 @@
 #include <mutex>
 #include <new>
 #include <string_view>
-#include <thread>
 
 namespace TrueAim
 {
@@ -235,8 +235,19 @@ namespace TrueAim
 
                 void Run() noexcept override
                 {
-                    if (BaselineEnabled()) {
-                        owner_->CaptureDeferred(shotId_, handle_, attempt_);
+                    try {
+                        if (BaselineEnabled()) {
+                            owner_->CaptureDeferred(shotId_, handle_, attempt_);
+                        }
+                    } catch (...) {
+                        try {
+                            const std::lock_guard lock(owner_->mutex_);
+                            if (owner_->FindPending(shotId_)) {
+                                owner_->CommitError(shotId_, kNoFill, 0, nullptr);
+                            }
+                        } catch (...) {
+                            Log::Write("Baseline recorder io_error: DeferredCapture");
+                        }
                     }
                 }
 
@@ -264,12 +275,7 @@ namespace TrueAim
                     shot.active = false;
                     return;
                 }
-                try {
-                    std::thread([tasks, task] {
-                        Sleep(kDeferredRetryDelayMs);
-                        tasks->AddTask(task);
-                    }).detach();
-                } catch (...) {
+                if (!TaskScheduler::AddDelayedTask(tasks, task, kDeferredRetryDelayMs)) {
                     delete task;
                     shot.recorderStatus = ProbeStatus::io_error;
                     shot.captureTickMs = GetTickCount64();
@@ -538,7 +544,7 @@ namespace TrueAim
                 UInt(shot.fillId);
                 UInt(shot.launchIndex);
                 UInt(shot.tickMs);
-                Text("1.10.163.0");
+                Text(Engine::RuntimeName());
 
                 Int(camera.cameraState, camera.status != ProbeStatus::not_captured);
                 Hex(weapon.rawPlayerState, weapon.status != ProbeStatus::not_captured);

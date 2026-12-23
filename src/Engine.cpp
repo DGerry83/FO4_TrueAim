@@ -324,22 +324,34 @@ namespace TrueAim::Engine
         return ReadTransform(node, kNodeLocalTransformOffset, out);
     }
 
+    namespace
+    {
+        bool IsNiNodeCast(const void* object) noexcept
+        {
+            try {
+                using DynamicCastFn = void* (*)(void*, std::int32_t, void*, void*, std::int32_t);
+                const auto dynamicCast = reinterpret_cast<DynamicCastFn>(
+                    ModuleBase() + Addresses().rtDynamicCast);
+                return dynamicCast(
+                    const_cast<void*>(object),
+                    0,
+                    reinterpret_cast<void*>(ModuleBase() + Addresses().niAVObjectTypeInfo),
+                    reinterpret_cast<void*>(ModuleBase() + Addresses().niNodeTypeInfo),
+                    0) != nullptr;
+            } catch (...) {
+                return false;
+            }
+        }
+    }
+
     bool IsNiNode(const void* object) noexcept
     {
         if (!object) {
             return false;
         }
-        try {
-            using DynamicCastFn = void* (*)(void*, std::int32_t, void*, void*, std::int32_t);
-            const auto dynamicCast = reinterpret_cast<DynamicCastFn>(
-                ModuleBase() + Addresses().rtDynamicCast);
-            return dynamicCast(
-                const_cast<void*>(object),
-                0,
-                reinterpret_cast<void*>(ModuleBase() + Addresses().niAVObjectTypeInfo),
-                reinterpret_cast<void*>(ModuleBase() + Addresses().niNodeTypeInfo),
-                0) != nullptr;
-        } catch (...) {
+        __try {
+            return IsNiNodeCast(object);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
             return false;
         }
     }

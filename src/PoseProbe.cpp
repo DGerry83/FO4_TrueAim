@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "PluginServices.h"
 #include "Settings.h"
+#include "TaskScheduler.h"
 
 #include <Windows.h>
 
@@ -886,6 +887,7 @@ namespace TrueAim::PoseProbe
         void HandleUpdateException(const char* kind) noexcept
         {
             try {
+                const std::lock_guard lock(correctionMutex);
                 ClearCorrectionState();
                 UninstallCorrectionTarget();
                 if (!updateExceptionLogged) {
@@ -898,9 +900,9 @@ namespace TrueAim::PoseProbe
 
         void CorrectionUpdateControllers(const void* node, UpdateData* data) noexcept
         {
-            const std::lock_guard lock(correctionMutex);
-            ++engineControllerCalls;
             try {
+                const std::lock_guard lock(correctionMutex);
+                ++engineControllerCalls;
                 reinterpret_cast<UpdateTransformsFn>(originalUpdateControllersFn)(node, data);
                 ReapplyCorrection(node);
             } catch (...) {
@@ -910,8 +912,8 @@ namespace TrueAim::PoseProbe
 
         void CorrectionUpdateTransforms(const void* node, UpdateData* data) noexcept
         {
-            const std::lock_guard lock(correctionMutex);
             try {
+                const std::lock_guard lock(correctionMutex);
                 if (internalUpdateDepth == 0) {
                     ++engineTransformCalls;
                     ReapplyCorrection(node);
@@ -924,8 +926,8 @@ namespace TrueAim::PoseProbe
 
         void CorrectionUpdateWorldData(const void* node, UpdateData* data) noexcept
         {
-            const std::lock_guard lock(correctionMutex);
             try {
+                const std::lock_guard lock(correctionMutex);
                 if (internalUpdateDepth == 0) {
                     ++engineWorldCalls;
                     ReapplyCorrection(node);
@@ -1257,6 +1259,9 @@ namespace TrueAim::PoseProbe
                 }
                 try {
                     const std::lock_guard lock(correctionMutex);
+                    if (generation_ != taskGeneration || stopped) {
+                        return;
+                    }
                     try {
                         Tick();
                     } catch (...) {
@@ -1285,12 +1290,7 @@ namespace TrueAim::PoseProbe
                 Log::Write("M3B task allocation failed");
                 return;
             }
-            try {
-                std::thread([tasks = Plugin::Tasks(), task] {
-                    Sleep(1);
-                    tasks->AddTask(task);
-                }).detach();
-            } catch (...) {
+            if (!TaskScheduler::AddDelayedTask(Plugin::Tasks(), task, 1)) {
                 delete task;
                 stopped = true;
                 Log::Write("M3B delayed task scheduling failed");
@@ -1394,6 +1394,9 @@ namespace TrueAim::PoseProbe
             }
             try {
                 const std::lock_guard lock(correctionMutex);
+                if (generation != taskGeneration || started) {
+                    return true;
+                }
 
                 InvalidateSceneState();
                 sampleIndex = 0;
